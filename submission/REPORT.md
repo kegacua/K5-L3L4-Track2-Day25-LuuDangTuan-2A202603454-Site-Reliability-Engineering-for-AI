@@ -32,7 +32,9 @@ Circuit breaker riêng theo model mở sau 4 lỗi liên tiếp và chờ 2 giâ
 
 ## Phần C – Công bằng giữa tenant và load shedding
 
-**C1.** Cấu hình token bucket 10 request/s và burst 12 cho mỗi tenant để chịu dao động tải ngắn ở tenant hoạt động bình thường. Bucket nạp theo đồng hồ monotonic và sửa trạng thái bên trong lock. Với tải nền cho thấy một replica chính phục vụ khoảng 14.9 request/s, nhiều tenant có thể lấp đầy công suất cùng lúc. Gateway trả 503 khi quan sát thấy 10 request đang xử lý, tương ứng 6 slot chính và khoảng đệm khoảng 4 request. Kiểm tra admission và tăng bộ đếm ở hai đoạn lock riêng của harness nên đây là ngưỡng gần đúng. Ngưỡng cũng áp dụng khi fallback hoạt động, vì vậy vẫn còn công suất fallback chưa dùng.
+**C1.** Phép tính ở D2 ước lượng một provider chính xử lý 14,9 req/s. Trong bài fairness, tải thiết kế của shop là 5 req/s. Nếu shop dùng hết mức đó, provider còn khoảng 9,9 req/s cho noisy. Vì vậy mức nạp 10 request/s mỗi tenant là một xấp xỉ cho cặp tải này. Mỗi tenant có bucket riêng, nên shop không phải tranh token với noisy. Khi nhiều tenant cùng dùng hết hạn mức, tổng tải vẫn có thể vượt công suất. Gateway bắt đầu trả 503 khi quan sát được 10 request đang xử lý, tương ứng 6 slot chính và khoảng đệm 4 request. Việc kiểm tra và tăng bộ đếm diễn ra ở hai đoạn lock riêng nên ngưỡng này là gần đúng.
+
+Burst quyết định bucket có thể tích lũy bao nhiêu token khi tenant gửi thưa. Với rate giữ ở 10 request/s và burst bằng 1, hai request cách nhau dưới 100 ms có thể khiến request thứ hai nhận 429 ngay cả khi tải trung bình còn thấp. Lượt đối chứng chỉ đổi burst từ 12 xuống 1, giữ nguyên seed 25 và tải. Shop nhận 6 lỗi 429 trên 36 request, còn 30/36 đạt mục tiêu TTFT (83,33%). Với burst 12 trong lượt nộp, shop nhận 0 lỗi 429, 1 lỗi 503 do gateway đầy và 35/36 đạt mục tiêu (97,22%). Noisy vẫn bị giới hạn 194 lần. So sánh này giải thích việc giữ burst 12 cho mẫu tải đã đo. Giá trị burst nhỏ nhất đủ cho shop vẫn cần thêm phép đo ở các mức trung gian. Số liệu lấy từ `results/before/burst-1/fairness.json`, `results/fairness.json` và các tệp `fairness.requests.jsonl` cùng thư mục.
 
 **C2.** Khi đã đầy, 503 sớm giải phóng request và giảm thời gian chờ cho các request đã nhận. Trong `results/fairness.requests.jsonl`, từ chối với `reason=shed` xuất hiện 9 lần, trung vị 0 ms ở gateway. Giá trị dưới đây lấy từ `results/before/fairness.json` và `results/fairness.json`.
 
@@ -95,4 +97,4 @@ Nguyên nhân giả định là mất khả dụng một phần ở provider ch�
 
 ## Ghi chú dùng AI
 
-ChatGPT/Codex hỗ trợ triển khai policy, cấu hình cảnh báo, chạy lab và soạn báo cáo. Công cụ kiểm bằng smoke test, tự tính p95 từ log, đối chiếu bảng với JSON/CSV sinh từ lab và chạy checker hình thức trên tệp frozen có xuống dòng LF. Các giả định capacity và postmortem được ghi riêng với kết quả đo.
+ChatGPT/Codex hỗ trợ triển khai policy, cấu hình cảnh báo, chạy lab và soạn báo cáo. Công cụ kiểm bằng smoke test, tự tính p95 từ log, đối chiếu bảng với JSON/CSV sinh từ lab và chạy checker hình thức trên tệp frozen có xuống dòng LF. Các giả định capacity và postmortem được ghi riêng với kết quả đo. Codex chạy thêm đối chứng burst 1 và cập nhật mục C1 theo log của hai lượt fairness.
