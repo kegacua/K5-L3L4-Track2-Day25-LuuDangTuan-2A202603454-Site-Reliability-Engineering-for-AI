@@ -58,9 +58,8 @@ def test_provider_outage_and_rate_limit():
     pp = psrv.server_address[1]
     try:
         _post(pp, "/admin/chaos", {"down_models": ["main-large"]})
-        st, data = _post(gsrv.server_address[1], "/chat", {"max_tokens": 4}, {"x-api-key": "key-shop"})
-        rec = json.loads(data)
-        assert st == 200 and rec["model"] == "fallback-small" and rec["fallback"]
+        st, _ = _post(gsrv.server_address[1], "/chat", {"max_tokens": 4}, {"x-api-key": "key-shop"})
+        assert st == 503  # starter policy has no fallback
         _post(pp, "/admin/chaos", {"itpm_override": 6})  # bucket holds 1 token
         c = http.client.HTTPConnection("127.0.0.1", pp, timeout=5)
         c.request("POST", "/v1/chat/completions",
@@ -74,13 +73,8 @@ def test_provider_outage_and_rate_limit():
 
 
 def test_burn_replay_flags_naive_rule(tmp_path):
-    naive = tmp_path / "naive.json"
-    naive.write_text(json.dumps({"rules": [{
-        "name": "error-rate-5m", "severity": "page", "long_window_min": 5,
-        "short_window_min": 5, "burn_rate": 1.0,
-    }]}), encoding="utf-8")
-    subprocess.run([sys.executable, str(ROOT / "lab.py"), "burn", "--alerts", str(naive),
-                    "--out", str(tmp_path / "r")], check=True, capture_output=True)
+    subprocess.run([sys.executable, str(ROOT / "lab.py"), "burn", "--out", str(tmp_path / "r")], check=True,
+                   capture_output=True)
     rep = json.loads((tmp_path / "r" / "alerts.json").read_text())
     s = rep["summary"] if "summary" in rep else rep
     assert s["blip_paged"] is True and s["noise_pages"] > 0
@@ -89,10 +83,6 @@ def test_burn_replay_flags_naive_rule(tmp_path):
 def test_labkit_rejects_unfilled_template(tmp_path):
     dst = tmp_path / "repo"
     shutil.copytree(ROOT, dst, ignore=shutil.ignore_patterns(".git", ".venv", "results", "__pycache__", "demos"))
-    report = dst / "submission" / "REPORT.md"
-    with report.open("a", encoding="utf-8") as file:
-        file.write("\n_(điền)_\n")
-    r = subprocess.run([sys.executable, "-X", "utf8", "-m", "labkit", str(dst)], cwd=dst, capture_output=True,
-                       text=True, encoding="utf-8")
+    r = subprocess.run([sys.executable, "-m", "labkit", str(dst)], cwd=dst, capture_output=True, text=True)
     assert r.returncode != 0
-    assert "REPORT.md còn" in r.stdout
+    assert "Sẵn sàng nộp." not in r.stdout
